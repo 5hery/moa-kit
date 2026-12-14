@@ -1,0 +1,40 @@
+moa-kit
+Copyright (c) 2026 moa-kit contributors
+
+本仓库以 Apache License 2.0 发布（全文见本目录 LICENSE）。
+
+上游归属
+  本仓库的契约层与测试源自下列项目，并做了发行化改造：
+    项目：multi-model-orchestration
+    地址：https://github.com/a2632093145/multi-model-orchestration
+    作者：a2632093145
+    上游版权与原始许可声明以该仓库为准；本仓库不再分发上游原文，被改造文件的首行均带改动声明。
+
+  沿用的上游文件（均含改动）
+    clients/contract.mjs        码表、重试、日志、判读、注入三段锚、回执 JSON 抽取
+    clients/adapters.mjs        客户端注册表与 CdpSession
+    clients/probe.mjs           能力探测
+    scripts/dispatch_cn.mjs     本地 CLI 派活
+    scripts/verify_receipt.mjs  回执校验器
+    scripts/ledger_chain.mjs    台账签名链
+    scripts/qw_drive.mjs        CDP 驱动壳
+    tests/run_tests.mjs         契约负例集
+
+  改动摘要
+    1. 契约层：新增错误码 E_CLIPBOARD(27)；classify() 的 AUTH/MODEL/BUSY 三条判读加上"仅短文本(<=300 字)"阈值，
+       修掉"长正文提到错误码被判成通道忙"的假阴性；日志落点可用 MOA_LOG_DIR 覆盖。
+    2. 适配层：客户端注册表支持从 moa.config.json 覆盖/新增（端口、exe、选择器、超时、单轮上限）；
+       剪贴板兜底从只试 pwsh 改为 pwsh -> powershell 依次尝试（Win10 默认没有 PS7）。
+    3. 签名链：删掉写死在代码里的生产公钥 pin（上游绑的是某台机器的指纹），改为 MOA_PUB_PIN / 配置 pubPin；
+       空 pin 时仍校验"密钥目录 vs 仓库外锚文件"，并在文档里明确记录这一降级。
+    4. 测试：改为自定位（不再依赖 cwd），判读回归用例增至 69 条；其余用例未删除、未放宽。
+    5. 发行化新增（非上游）：bin/moa.mjs、lib/config.mjs、clients/http_openai.mjs、scripts/ask_http.mjs、
+       install.ps1、uninstall.ps1、doctor.ps1、docs/*、reviews/*、CI。
+
+第三方与商标
+  本包不打包任何第三方代码、不随附任何客户端二进制。运行期调用的 Codex / 千问 / Cherry / 豆包 /
+  Kimi / Qwen Code 等均为各自权利人的产品与商标，仅作本地进程调用，不构成对其授权或背书。
+
+免责
+  本软件按"现状"提供，不附任何明示或默示担保。回执机制只能证明"某个模型在某个时间点、对某一版文件
+  给出了某个结论"，不能证明该结论本身正确。

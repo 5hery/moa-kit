@@ -1,0 +1,30 @@
+# 换行策略：仓库内统一 LF 存储；Windows 原生脚本按 CRLF 检出（notepad / 老工具不会显示成一行）
+* text=auto eol=lf
+
+# PowerShell / 批处理：CRLF 检出。这两个是 Windows 原生入口，用 CRLF 最稳
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# JS/MJS/JSON/YAML/Python/Markdown：LF（跨平台解析，别让编辑器写回 CRLF）
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+LICENSE text eol=lf
+NOTICE text eol=lf
+
+# 二进制：不转换、不 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.xlsx binary
+*.exe binary
+*.pem binary

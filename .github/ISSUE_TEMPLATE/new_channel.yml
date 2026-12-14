@@ -1,0 +1,50 @@
+name: New channel request（新增一个 agent 通道）
+description: 想让本包支持一个新的客户端/模型
+title: "[channel] "
+labels: ["enhancement", "channel"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        按 `docs/CHANNEL-CONTRACT.md` §6，**先试配置覆盖**（`clients.<id>` 里给 port + selector），
+        配置能跑通就不用改代码。填这张表前请先跑：
+        `node clients/probe.mjs --client <id>`
+  - type: input
+    id: client
+    attributes:
+      label: 客户端名称与版本
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 接入方式
+      options:
+        - CDP（Electron / Chromium 带 --remote-debugging-port）
+        - HTTP（OpenAI 兼容 /chat/completions）
+        - 本地 CLI（有可执行文件，-p 或 -o json）
+        - 无通道（只能人工）
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: probe 输出
+      description: 贴 `_matrix.json` 里该客户端的整行
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: selectors
+    attributes:
+      label: 输入区 / 发送键 / 取答位置的实测选择器
+      description: 卡在哪一步就写哪一步（E_NO_EDITOR=输入区，E_NO_SEND_BUTTON=发送）
+    validations:
+      required: false
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: 已知约束确认
+      options:
+        - label: 我确认不会为了适配而放宽 contract.mjs 的码表或 textMatched 三段锚
+          required: true

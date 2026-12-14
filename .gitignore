@@ -1,0 +1,40 @@
+# 凭据与本机状态：永不入库
+*.pem
+*.key
+.dsh/
+.dsh-anchor/
+keys/
+**/ledger_ed25519*key*
+
+# 台账与回执（含真实业务内容与签名，属于运行态数据）
+receipts/
+*.raw.txt
+.receipt-ledger.json
+
+# 运行日志
+logs/
+*.jsonl
+
+# 本机配置（含 pubPin / exe 绝对路径）
+moa.config.json
+!moa.config.example.json
+.moa/
+
+# 测试与探测产物
+tests/_tmp/
+clients/_matrix.json
+clients/_realruns.json
+
+# 依赖与系统垃圾
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.vscode/
+.idea/
+
+# 其它
+*.bak-*
+*~

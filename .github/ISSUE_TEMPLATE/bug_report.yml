@@ -1,0 +1,61 @@
+name: Bug report（通道/回执/安装）
+description: 某个子命令或某个通道失败，需要定位到具体码
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        贴之前先跑 `node bin/moa.mjs doctor`，把输出里 FAIL/WARN 那几行贴上来。
+        **不要贴 raw 原文、不要贴凭据**（raw 可能是客户资料）。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: git tag 或 package.json 的 version
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: 通道
+      options:
+        - http-openai (HTTP 通道)
+        - qwenwork / qw_drive (CDP 9334)
+        - qianwen (CDP 9333)
+        - cherry (CDP 9442)
+        - doubao-cdp (CDP 9444)
+        - qwen CLI (dispatch_cn)
+        - codearts / qoder / codebuddy
+        - verify_receipt（回执校验）
+        - ledger_chain（台账签名）
+        - install / doctor（安装）
+    validations:
+      required: true
+  - type: input
+    id: rc
+    attributes:
+      label: 退出码 / 错误码
+      description: 只填 rc 与 code（例：rc=19 code=E_TIMEOUT）
+    validations:
+      required: true
+  - type: textarea
+    id: cmd
+    attributes:
+      label: 实际执行的命令（脱敏后）
+      render: powershell
+    validations:
+      required: true
+  - type: textarea
+    id: expect
+    attributes:
+      label: 期望 vs 实际
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境
+      description: Windows 版本（winver）、Node 版本、PowerShell 版本、客户端版本号
+    validations:
+      required: true

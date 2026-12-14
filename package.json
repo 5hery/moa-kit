@@ -1,0 +1,63 @@
+{
+  "name": "moa-kit",
+  "version": "1.0.0",
+  "description": "Verifiable multi-agent orchestration kit: receipt ledger with Ed25519 chain, client adapter contract with fixed exit codes, and audit sample rules. Windows 10/11 first.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "moa": "bin/moa.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "clients/",
+    "scripts/",
+    "tests/",
+    "config/",
+    "templates/",
+    "docs/",
+    "install.ps1",
+    "uninstall.ps1",
+    "doctor.ps1",
+    "moa.config.example.json",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md"
+  ],
+  "scripts": {
+    "test": "node tests/run_tests.mjs",
+    "test:dispatch": "node scripts/dispatch_cn.mjs --selftest",
+    "test:receipt": "python scripts/pack_receipt.py --selftest",
+    "doctor": "node bin/moa.mjs doctor",
+    "init": "node bin/moa.mjs init",
+    "probe": "node clients/probe.mjs --all"
+  },
+  "keywords": [
+    "multi-agent",
+    "orchestration",
+    "receipt",
+    "ed25519",
+    "cdp",
+    "code-review-gate",
+    "windows",
+    "powershell",
+    "audit-trail",
+    "agent-orchestration"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/5hery/moa-kit.git"
+  },
+  "author": "moa-kit contributors",
+  "homepage": "https://github.com/5hery/moa-kit#readme",
+  "bugs": {
+    "url": "https://github.com/5hery/moa-kit/issues"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "keysDir": null,
+  "anchorFile": null,
+  "pubPin": "",
+  "logDir": null,
+  "ledger": "receipts/ledger.json",
+  "roster": "config/roster.json",
+  "python": null,
+  "clients": {
+    "qwenwork": { "port": 9334 },
+    "qianwen": { "port": 9333 },
+    "cherry": { "port": 9442 },
+    "doubao-cdp": { "port": 9444 }
+  }
+}

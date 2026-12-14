@@ -1,0 +1,441 @@
+// Modified by moa-kit contributors (2026-12-14) from a2632093145/multi-model-orchestration -- see NOTICE for the change summary.
+// clients/adapters.mjs — 六个对外客户端的商用适配器（CDP / 配置文件两条路径）
+// 只负责"怎么跟这个客户端说话"，码表、重试、日志、判读一律走 contract.mjs。
+// 端口与选择器是"实测得到的默认值"，不是事实来源：本机差异一律从 moa.config.json 的 clients 段覆盖。
+// 可执行文件路径**不写死用户名**：按 %LOCALAPPDATA% / %APPDATA% 推导，版本号目录取最新一个。
+// 找不到就留 null —— 只有"需要启动客户端"的场景才用得到它，CDP 探测本身只看端口。
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { classify, lastReviewerJson, textMatched } from './contract.mjs';
+import { loadConfig, applyClientOverrides } from '../lib/config.mjs';
+
+const fail = (code, message) => Object.assign(new Error(message || code), { code });
+const LOCAL = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+const ROAMING = process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
+
+// base/<版本目录>/<exe> 这种安装布局：先看 base 下有没有，没有再逐层往下、取最新修改的那个
+function newestExe(base, exeName, depth = 2) {
+  try {
+    if (!existsSync(base)) return null;
+    const direct = join(base, exeName);
+    if (existsSync(direct)) return direct;
+    if (depth <= 1) return null;
+    let best = null, bestMs = -1;
+    for (const name of readdirSync(base)) {
+      const cand = newestExe(join(base, name), exeName, depth - 1);
+      if (!cand || !existsSync(cand)) continue;
+      const ms = statSync(cand).mtimeMs;
+      if (ms > bestMs) { best = cand; bestMs = ms; }
+    }
+    return best;
+  } catch { return null; }
+}
+const flatExe = (p) => (p && existsSync(p) ? p : null);
+
+// ---------------- 注册表 ----------------
+export const CLIENTS = {
+  qwenwork: {
+    id: 'qwenwork', label: '千问办公 QwenWorkCN 2.5.1', kind: 'cdp', port: 9334,
+    exe: newestExe(join(LOCAL, 'Programs', 'QwenWorkCN'), 'QwenWorkCN.exe'),
+    match: [], // 空 = 取第一个可连接页面
+    editor: ['[contenteditable="true"]', 'textarea'],
+    send: ['button[aria-label="发送消息"]', 'button[class*="send"]'],
+    answer: 'body',
+    timeoutMs: 300000, maxChars: 7000, uiVariants: ['普通可编辑区（contenteditable），页面渲染 pretty JSON'],
+  },
+  qianwen: {
+    id: 'qianwen', label: '千问客户端（mini-window-chat）', kind: 'cdp', port: 9333,
+    exe: flatExe(join(LOCAL, 'Programs', 'Qianwen', 'Qianwen.exe')),
+    match: ['mini-window-chat'], pick: 'last',
+    editor: ['textarea.ant-input', 'textarea'],
+    send: [],            // 实测无稳定发送按钮（两个 button 类名相同），走 Enter
+    enterToSend: true,
+    answer: 'body',
+    timeoutMs: 240000, maxChars: 6000, uiVariants: ['小窗 mini-window-chat：textarea.ant-input + Enter 发送', '另一入口 QianwenApp\\qianwen.exe（5.2.0.298，loginitem 启动）未验证'],
+  },
+  doubao: {
+    id: 'doubao', label: '豆包桌面客户端（dispatch 路径）', kind: 'dispatch', port: null,
+    exe: flatExe(join(LOCAL, 'Doubao', 'Application', 'app', 'Doubao.exe')),
+    timeoutMs: 240000, maxChars: 7000, uiVariants: ['无 CLI、无公开调试口 → dispatch 只能走豆包子 agent'],
+  },
+  codex: {
+    id: 'codex', label: 'codex（VS Code 扩展 app-server）', kind: 'config', port: null,
+    configPath: join(homedir(), '.codex', 'config.toml'),
+    exe: newestExe(join(homedir(), '.vscode', 'extensions'), 'codex.exe', 4),
+    timeoutMs: 240000, maxChars: 0, uiVariants: ['无聊天 UI；app-server 走 stdio，无 CDP'],
+  },
+  cherry: {
+    id: 'cherry', label: 'Cherry Studio（本地多模型客户端）', kind: 'cdp', port: 9442,
+    exe: flatExe(join(LOCAL, 'Programs', 'Cherry Studio', 'Cherry Studio.exe')),
+    match: [],
+    editor: ['textarea.ant-input', 'textarea', '[contenteditable="true"]'],
+    send: ['i.icon-ic_send', 'button[class*="send"]'],
+    enterToSend: true,
+    answer: 'body',
+    timeoutMs: 180000, maxChars: 6000, uiVariants: ['Ant Design 面板 + Tailwind；发送键是 i.iconfont.icon-ic_send（无 aria-label）', 'provider 报错文案：连接失败／API 密钥无效'],
+    configHints: [join(ROAMING, 'CherryStudio', 'config.json')],
+  },
+  qw_drive: {
+    id: 'qw_drive', label: 'qw_drive.mjs 实机 CDP 路径（= qwenwork 通道）', kind: 'cdp', port: 9334,
+    exe: newestExe(join(LOCAL, 'Programs', 'QwenWorkCN'), 'QwenWorkCN.exe'),
+    match: [], editor: ['[contenteditable="true"]'], send: ['button[aria-label="发送消息"]'], answer: 'body',
+    timeoutMs: 300000, maxChars: 7000, uiVariants: ['同 qwenwork；额外要求"任务已完成"文案 + 连续两次稳定'],
+  },
+};
+export const clientIds = () => Object.keys(CLIENTS);
+export const getClient = (id) => CLIENTS[id] || null;
+
+// 本机差异只许从这里进：moa.config.json 的 clients 段可覆盖 port/exe/editor/send/match/enterToSend/timeoutMs/maxChars，
+// 也可新增一个未收录的客户端（例："my-app": { kind:"cdp", port:9555, editor:["textarea"] }）。
+// 注册表里写死的 exe 只是"装完没配也能跑"的兜底值，不是事实来源。
+export const CONFIG_SOURCES = loadConfig()._sources;
+applyClientOverrides(CLIENTS, loadConfig().clients);
+
+// ---------------- CDP 会话 ----------------
+class CdpSession {
+  constructor(spec) { this.spec = spec; this.ws = null; this.id = 0; this.pending = new Map(); }
+
+  async open() {
+    const { port } = this.spec;
+    let list;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(4000) });
+      list = await res.json();
+    } catch (e) {
+      throw fail('E_CDP_DOWN', `port ${port}: ${e && e.message}`);
+    }
+    const pages = (Array.isArray(list) ? list : []).filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    const match = this.spec.match || [];
+    const hit = match.length ? pages.filter((t) => match.some((m) => String(t.url || '').includes(m))) : pages;
+    // 千问客户端会为每次对话再开一个 mini-window-chat?sessionId=... 页面，取最后一个才是当前会话
+    const page = hit.length ? (this.spec.pick === 'last' ? hit[hit.length - 1] : hit[0]) : null;
+    if (!page) throw fail('E_NO_PAGE', `${pages.length} 个页面都不匹配 ${JSON.stringify(match)}`);
+    this.page = page;
+    this.ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(fail('E_CDP_DOWN', 'ws open timeout')), 5000);
+      this.ws.addEventListener('open', () => { clearTimeout(t); res(); }, { once: true });
+      this.ws.addEventListener('error', (e) => { clearTimeout(t); rej(fail('E_CDP_DOWN', String(e && e.message))); }, { once: true });
+    });
+    this.ws.addEventListener('message', (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && this.pending.has(m.id)) { this.pending.get(m.id)(m); this.pending.delete(m.id); }
+    });
+    return this;
+  }
+
+  send(method, params = {}) {
+    return new Promise((res, rej) => {
+      const i = ++this.id;
+      const t = setTimeout(() => rej(fail('E_TIMEOUT', method)), 10000);
+      this.pending.set(i, (m) => { clearTimeout(t); res(m); });
+      this.ws.send(JSON.stringify({ id: i, method, params }));
+    });
+  }
+
+  async ev(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.result && r.result.exceptionDetails) throw fail('E_UNKNOWN', r.result.exceptionDetails.text || 'eval error');
+    return r.result?.result?.value;
+  }
+
+  async click(x, y) {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    }
+  }
+
+  // 按可见文本点按钮（弹窗关闭、新任务按钮这类没有稳定选择器的元素）
+  async clickText(label) {
+    const box = await this.ev(`(() => {
+      const b = [...document.querySelectorAll('button,a,div[role="button"]')]
+        .find(x => ((x.innerText || '').trim() === ${JSON.stringify(label)}) && (x.offsetWidth || x.offsetHeight));
+      if (!b) return null; const q = b.getBoundingClientRect();
+      return { x: Math.round(q.x + q.width/2), y: Math.round(q.y + q.height/2) };
+    })()`);
+    if (!box) return false;
+    await this.click(box.x, box.y);
+    await new Promise((r) => setTimeout(r, 700));
+    return true;
+  }
+
+  // 焦点：千问办公把焦点托管在自己的状态里（document.activeElement 常年是 BUTTON），
+// 所以不拿 activeElement 当判据：DOM.focus 尽力而为，真正的"通了没有"用编辑区长度变化证明。
+  async focus() {
+    for (const sel of this.spec.editor) {
+      const has = await this.ev(`(() => {
+        const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.offsetWidth || x.offsetHeight);
+        if (!e) return false;
+        e.scrollIntoView({ block: 'center' });
+        try { e.focus(); } catch {}
+        return true;
+      })()`);
+      if (!has) continue;
+      this.editorSel = sel;
+      try {
+        const doc = await this.send('DOM.getDocument', { depth: 1 });
+        const q = await this.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: sel });
+        if (q.result && q.result.nodeId) await this.send('DOM.focus', { nodeId: q.result.nodeId });
+      } catch {}
+      await new Promise((r) => setTimeout(r, 300));
+      return true;
+    }
+    throw fail('E_NO_EDITOR', `试过 ${this.spec.editor.join(' | ')}`);
+  }
+
+  // 编辑区当前文本（按已认的选择器取，不依赖 activeElement）
+  async editorText() {
+    const sel = JSON.stringify(this.editorSel || (this.spec.editor && this.spec.editor[0]) || 'textarea');
+    return this.ev(`(() => {
+      const list = [...document.querySelectorAll(${sel})].filter(x => x.offsetWidth || x.offsetHeight);
+      const e = list[list.length - 1];
+      if (!e) return '';
+      return e.tagName === 'TEXTAREA' ? (e.value || '') : (e.innerText || '');
+    })()`);
+  }
+
+  async editorLen() { return String(await this.editorText() || '').length; }
+
+  // 清空编辑区（复用前一轮残留会让 judge 误判）
+  async clearEditor() {
+    await this.focus();
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await this.send('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, ...(type === 'rawKeyDown' ? { commands: ['selectAll'] } : {}) });
+    }
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await this.send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    return (await this.editorLen()) <= 1;   // 空的 contenteditable 常剩一个换行，算已清空
+  }
+
+  // 弹窗（沙箱授权、"暂不开启"这类）会吃键与点击，注入前先按文案点掉。
+  // 千问办公每轮都可能弹一次，所以放在适配层而不是 CLI 壳里。
+  async dismissModals() {
+    const LABELS = ['暂不开启', '稍后再说', '我知道了', '不再提示', '取消', '关闭'];
+    let n = 0;
+    for (let i = 0; i < 3; i++) {
+      const body = (await this.ev('document.body.innerText')) || '';
+      if (!LABELS.some((d) => body.includes(d))) break;
+      let hit = false;
+      for (const d of LABELS) { if (await this.clickText(d)) { hit = true; n++; break; } }
+      if (!hit) break;
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    return n;
+  }
+
+  // 注入：写进去还不算数，必须读回来跟原文对上（残留草稿会把"长度够了"骗成成功）
+  async paste(prompt) {
+    const text = String(prompt);
+    await this.dismissModals();
+    const norm = (s) => String(s).replace(/\s+/g, '');
+    const mine = norm(text);
+    // 判据唯一实现源 = contract.mjs textMatched（长度区间 + 首锚 + 尾锚）。
+    // 2026-12-13 实测补的尾锚钉的是"单次 insertText 截尾"（6000 字在约 4947 字处断，首锚仍在）；
+    // 同时删掉了原来会假阳性的写法——只判长度与开头，残留草稿换开头就能骗过。
+    const okText = (got) => textMatched(got, mine);
+    if ((await this.editorLen()) > 0) {
+      const cleared = await this.clearEditor();
+      if (!cleared) {
+        // Ctrl+A 没清掉时 JS 兜底：直接清 DOM 再补一条 input 事件
+        await this.ev(`(() => {
+          const sel = ${JSON.stringify(this.editorSel || 'textarea')};
+          const e = [...document.querySelectorAll(sel)].filter(x => x.offsetWidth || x.offsetHeight).pop();
+          if (!e) return false;
+          if (e.tagName === 'TEXTAREA') e.value = ''; else e.innerText = '';
+          e.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+    for (let i = 0; i < text.length; i += 1200) {
+      await this.send('Input.insertText', { text: text.slice(i, i + 1200) });
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    let last = '';
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      last = await this.editorText();
+      if (okText(last)) return String(last).length;
+    }
+    await this.focus();
+    const wrote = await this.ev(`(async () => { try { await navigator.clipboard.writeText(${JSON.stringify(text)}); return true; } catch { return false; } })()`);
+    if (!wrote) {
+      const { execFileSync } = await import('node:child_process');
+      const b64 = Buffer.from(text, 'utf8').toString('base64');
+      // Win10 默认只有 Windows PowerShell 5.1（powershell.exe），没装 PS7 就没有 pwsh；
+      // 反过来 Win11 + PS7 环境里 powershell 也可能被策略挡住。两个都试，全失败才算 E_CLIPBOARD。
+      const cmd = `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')) | Set-Clipboard`;
+      const errs = [];
+      let done = false;
+      for (const shell of ['pwsh', 'powershell']) {
+        try { execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 20000 }); done = true; break; }
+        catch (e) { errs.push(`${shell}:${(e && e.code) || (e && e.message)}`); }
+      }
+      if (!done) throw fail('E_CLIPBOARD', errs.join(' | ').slice(0, 180));
+    }
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await this.send('Input.dispatchKeyEvent', {
+        type, key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86,
+        ...(type === 'rawKeyDown' ? { commands: ['paste'] } : {}),
+      });
+    }
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      last = await this.editorText();
+      if (okText(last)) return String(last).length;
+    }
+    throw fail('E_INPUT_INCOMPLETE', `写进去的内容对不上原文：读到 ${norm(last).length} 字 / 期望 ${mine.length} 字`);
+  }
+
+  async sendMsg() {
+    const before = String(await this.editorText() || '');
+    const gone = async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      const a = String(await this.editorText() || '');
+      return !a || a.length < before.length * 0.5;
+    };
+    let sawButton = false;
+    for (const sel of this.spec.send) {
+      const btn = await this.ev(`(() => {
+        const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.offsetWidth || x.offsetHeight);
+        if (!b) return null; const q = b.getBoundingClientRect();
+        return { x: Math.round(q.x + q.width/2), y: Math.round(q.y + q.height/2), disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true' };
+      })()`);
+      if (!btn) continue;
+      sawButton = true;
+      if (btn.disabled) { if (!this.spec.enterToSend) throw fail('E_SEND_DISABLED', sel); break; }
+      await this.click(btn.x, btn.y);
+      // 点了按钮不等于发出去了：Cherry 这类受控组件点了不生效，输入框里的字还在就得换回车
+      if (await gone()) { this.sendSel = sel; return true; }
+    }
+    // 没有可用发送按钮的客户端（千问小窗）：回车发送。
+    // 必须是 keyDown + text（rawKeyDown 不带 text，React 的 onKeyDown 收得到但业务层不发）。
+    if (this.spec.enterToSend) {
+      for (let i = 0; i < 3; i++) {
+        await this.focus();
+        await new Promise((r) => setTimeout(r, 250));
+        await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+        await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+        await new Promise((r) => setTimeout(r, 1200));
+        const after = String(await this.editorText() || '');
+        if (!after || after.length < before.length * 0.5) { this.sendSel = 'Enter'; return true; }
+      }
+      throw fail('E_SEND_DISABLED', `回车 3 次输入框没被清空（${before.length} 字仍在）`);
+    }
+    throw fail('E_NO_SEND_BUTTON', `${sawButton ? '按钮点了没反应，' : ''}试过 ${this.spec.send.join(' | ') || '(未配置选择器)'}`);
+  }
+
+  async snapshot() { return (await this.ev('document.body.innerText')) || ''; }
+
+  // 千问客户端会把对话落到另一个 mini-window-chat 页上（同会话不同 target），
+  // 所以判定 canary 时要扫本客户端所有页面，不只当前连着的那个。
+  async scanOtherPages(needle) {
+    const { port } = this.spec;
+    let list;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) });
+      list = await res.json();
+    } catch { return ''; }
+    for (const t of (Array.isArray(list) ? list : [])) {
+      if (t.type !== 'page' || !t.webSocketDebuggerUrl || t.id === (this.page && this.page.id)) continue;
+      if (!/qianwen|cherry|QwenWork/i.test(String(t.url || ''))) continue;
+      const tmp = new CdpSession({ ...this.spec, match: [], pick: 'first', _url: t.url });
+      try {
+        tmp.page = t;
+        tmp.ws = new WebSocket(t.webSocketDebuggerUrl);
+        await new Promise((res2) => { tmp.ws.addEventListener('open', () => res2(), { once: true }); setTimeout(res2, 3000); });
+        tmp.ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && tmp.pending.has(m.id)) { tmp.pending.get(m.id)(m); tmp.pending.delete(m.id); } });
+        const txt = (await tmp.ev('document.body.innerText')) || '';
+        if (needle && txt.includes(needle)) return txt;
+      } catch {} finally { try { tmp.ws && tmp.ws.close(); } catch {} }
+    }
+    return '';
+  }
+
+  async readAnswer({ canary = '', timeoutMs = 240000, baseline = '' } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    let last = '', stable = 0, seen = '';
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2500));
+      const full = (await this.ev('document.body.innerText')) || '';
+      // 只认发送之后新写进页面的内容
+      const txt = baseline && full.length > baseline.length && full.startsWith(baseline) ? full.slice(baseline.length) : full;
+      const hit = canary ? txt.includes(canary) : /\{\s*"reviewer"|[\u4e00-\u9fa5A-Za-z0-9]{40,}/.test(txt);
+      if (txt.length === last.length && hit) stable++;
+      else stable = 0;
+      if (hit) seen = txt;
+      last = txt;
+      // 完成判据：出现目标标记 + 连续两次长度不变（页面渲染完）
+      if (stable >= 2) return seen;
+      // 本页没命中：扫同客户端其它页面（千问会话可能落在另一个 target）
+      if (!seen && canary) {
+        const other = await this.scanOtherPages(canary);
+        if (other) return other;
+      }
+    }
+    if (seen) return seen;
+    throw fail('E_TIMEOUT', `${Math.round(timeoutMs / 1000)}s 无目标内容`);
+  }
+
+  async close() { try { this.ws && this.ws.close(); } catch {} }
+}
+
+export const makeCdpSession = (id) => {
+  const spec = getClient(id);
+  if (!spec) throw fail('E_CLIENT_UNKNOWN', id);
+  if (spec.kind !== 'cdp') throw fail('E_USAGE', `${id} 不是 CDP 客户端（kind=${spec.kind}）`);
+  return new CdpSession(spec);
+};
+
+// ---------------- 配置文件路径的适配器（codex / doubao） ----------------
+export function probeConfig(id) {
+  const spec = getClient(id);
+  if (!spec) return { code: 'E_CLIENT_UNKNOWN', detail: id };
+  if (id === 'codex') {
+    if (!existsSync(spec.configPath)) return { code: 'E_CONFIG', detail: `缺 ${spec.configPath}` };
+    const txt = readFileSync(spec.configPath, 'utf8');
+    const hasModel = /model\s*=/.test(txt);
+    return { code: hasModel ? 'OK' : 'E_CONFIG', detail: hasModel ? `config.toml ${txt.length} 字节，含 model 行` : 'config.toml 无 model 配置' };
+  }
+  if (id === 'doubao') {
+    return { code: existsSync(spec.exe) ? 'OK' : 'E_CONFIG', detail: existsSync(spec.exe) ? '客户端在装，但无 CLI/CDP：dispatch 只能派子 agent' : '客户端缺失' };
+  }
+  return { code: 'E_USAGE', detail: id };
+}
+
+// 能力探测：逐项试，不发送消息（只读页面结构），产出能力矩阵需要的字段
+export async function probeCapabilities(id) {
+  const spec = getClient(id);
+  if (!spec) return { client: id, code: 'E_CLIENT_UNKNOWN' };
+  if (spec.kind !== 'cdp') {
+    const r = probeConfig(id);
+    return { client: id, kind: spec.kind, canOpen: false, canSend: false, canRead: false, canary: false, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants, code: r.code, detail: r.detail };
+  }
+  const s = new CdpSession(spec);
+  const out = { client: id, kind: 'cdp', port: spec.port, canOpen: false, canSend: false, canRead: false, canary: false, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants, editors: [], sendButtons: [], title: '' };
+  try {
+    await s.open();
+    out.canOpen = true;
+    out.title = s.page.title || s.page.url || '';
+    for (const sel of spec.editor) {
+      const n = await s.ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+      if (n) out.editors.push(`${sel} ×${n}`);
+    }
+    for (const sel of spec.send) {
+      const n = await s.ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+      if (n) out.sendButtons.push(`${sel} ×${n}`);
+    }
+    out.canSend = out.sendButtons.length > 0 || !!spec.enterToSend;   // 回车发送也算能发
+    out.canRead = true; // body.innerText 恒可用；readAnswer 的完成判据另测
+    out.canary = true;  // 由 runOnce 实测
+    out.code = 'OK';
+  } catch (e) {
+    out.code = e.code || 'E_UNKNOWN';
+    out.detail = e.message;
+  } finally { await s.close(); }
+  return out;
+}

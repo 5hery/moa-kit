@@ -1,0 +1,20 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.ps1]
+# 纯 ASCII、LF、无 BOM：Windows PowerShell 5.1 才能稳定解析（带 BOM 反而不影响，但混用会让 PR 抖动）
+charset = ascii
+end_of_line = lf
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.py]
+indent_size = 4

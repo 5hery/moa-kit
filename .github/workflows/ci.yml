@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    # windows-2022 = Windows Server 2022（Win10/Win11 同代内核与 PowerShell 5.1/7 并存环境）。
+    # 真机 Win10 20H2 已在本机验证（见 docs/EVIDENCE.md），Win11 只在真机上验证过一次安装脚本，未进 CI。
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.x']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: versions
+        run: |
+          node -v
+          python --version
+          $PSVersionTable.PSVersion
+
+      - name: contract negative tests (expect ALL PASS 69/69)
+        run: node tests/run_tests.mjs
+
+      - name: dispatch selftest (expect ALL PASS 14/14)
+        run: node scripts/dispatch_cn.mjs --selftest
+
+      - name: receipt extraction selftest (expect ALL PASS 7/7)
+        run: python scripts/pack_receipt.py --selftest
+
+      - name: doctor (expect exit 0)
+        run: node bin/moa.mjs doctor
+
+      - name: PowerShell 5.1 syntax check (ASCII-only scripts)
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($f in @('install.ps1','uninstall.ps1','doctor.ps1')) {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
+            if ($errs -and $errs.Count -gt 0) { Write-Host "PARSE FAIL $f"; $errs | ForEach-Object { Write-Host $_ }; $bad++ }
+            else { Write-Host "PARSE OK   $f" }
+            # A BOM-less .ps1 is parsed in the ANSI codepage by PS 5.1: one non-ASCII byte
+            # can swallow a newline and comment out the next statement (this really happened).
+            $n = ([IO.File]::ReadAllBytes((Resolve-Path $f)) | Where-Object { $_ -gt 127 } | Measure-Object).Count
+            if ($n -gt 0) { Write-Host "NON-ASCII  $f ($n bytes)"; $bad++ } else { Write-Host "ASCII OK   $f" }
+          }
+          if ($bad -gt 0) { exit 1 }
+
+      - name: install smoke test (shim must actually run)
+        shell: powershell
+        run: |
+          $t = Join-Path $env:TEMP 'moa-ci'
+          if (Test-Path $t) { Remove-Item $t -Recurse -Force }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prefix $t -NoPath -SkipInit
+          if ($LASTEXITCODE -ne 0) { Write-Error "install rc=$LASTEXITCODE"; exit 1 }
+          $shim = Join-Path $t 'bin\moa.cmd'
+          if (-not (Test-Path $shim)) { Write-Error 'shim missing'; exit 1 }
+          if ((Get-Item $shim).Length -lt 20) { Write-Error 'shim empty'; exit 1 }
+          cmd /c "`"$shim`" doctor"
+          if ($LASTEXITCODE -ne 0) { Write-Error "shim rc=$LASTEXITCODE"; exit 1 }
+          'shim ok'
+
+      - name: no secrets staged
+        shell: pwsh
+        run: |
+          $hits = git ls-files | Select-String -Pattern 'key\.pem|\.dsh/|receipts/|logs/|moa\.config\.json$'
+          if ($hits) { $hits; Write-Error 'secret-ish path tracked'; exit 1 } else { 'clean' }

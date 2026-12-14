@@ -1,0 +1,12 @@
+{
+  "_comment": "座位名册：reviewer 与 executor 必须异族。family 名可改，改成你实际用的模型/客户端即可；verify_receipt.mjs 只按这里判同族。",
+  "families": {
+    "vendor-bytedance": ["doubao", "豆包", "doubao-main"],
+    "vendor-alibaba": ["qwen", "千问", "qwenwork", "qwen-client"],
+    "vendor-openai": ["codex", "gpt", "oai"],
+    "vendor-anthropic": ["claude"],
+    "vendor-moonshot": ["kimi", "moonshot"],
+    "host": ["maintainer", "host", "operator", "dsh"]
+  },
+  "clis": ["doubao", "qwenwork", "qwen", "codex", "kimi", "host"]
+}
