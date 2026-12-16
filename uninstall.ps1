@@ -10,6 +10,9 @@
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
+    # Windows 11 Home defaults to ExecutionPolicy Restricted: run with
+    # -ExecutionPolicy Bypass as above, or once run:
+    #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 #>
 [CmdletBinding()]
 param(
@@ -43,19 +46,35 @@ if (Test-Path -LiteralPath $launcher) {
     Write-Host "launcher removed: $launcher" -ForegroundColor Green
 }
 
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if ($machinePath -and ($machinePath.Split(';') -contains $binDir)) {
+    Write-Host "WARN: shim dir also present in MACHINE PATH (remove as admin): $binDir" -ForegroundColor Yellow
+}
+
 if ($PurgeConfig) {
     $cfg = Join-Path $Prefix 'config.json'
     if (Test-Path -LiteralPath $cfg) { Remove-Item -LiteralPath $cfg -Force; Write-Host "config removed: $cfg" -ForegroundColor Green }
 }
 
+$keysCfg = $null
+$anchorCfg = $null
+$cfgPath = Join-Path $Prefix 'config.json'
+if (Test-Path -LiteralPath $cfgPath) {
+    try {
+        $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cfg.keysDir) { $keysCfg = [string]$cfg.keysDir }
+        if ($cfg.anchorFile) { $anchorCfg = [string]$cfg.anchorFile }
+    } catch { }
+}
+$keys = if ($keysCfg) { $keysCfg } else { Join-Path $env:USERPROFILE '.dsh\keys' }
+$anchor = if ($anchorCfg) { $anchorCfg } else { Join-Path $env:USERPROFILE '.dsh-anchor' }
+
 if ($PurgeKeys) {
-    $keys = Join-Path $env:USERPROFILE '.dsh\keys'
-    $anchor = Join-Path $env:USERPROFILE '.dsh-anchor'
     if (Test-Path -LiteralPath $keys) { Remove-Item -LiteralPath $keys -Recurse -Force; Write-Host "keys removed: $keys" -ForegroundColor Yellow }
     if (Test-Path -LiteralPath $anchor) { Remove-Item -LiteralPath $anchor -Recurse -Force; Write-Host "anchor removed: $anchor" -ForegroundColor Yellow }
     Write-Host 'NOTE: existing ledger rows now verify as legacy (E_NO_KEY WARN), not as signed.' -ForegroundColor Yellow
 } else {
-    Write-Host "key pair kept at $env:USERPROFILE\.dsh\keys (deleting it breaks already-signed rows)" -ForegroundColor Yellow
+    Write-Host "key pair kept at $keys (deleting it breaks already-signed rows)" -ForegroundColor Yellow
 }
 
 Write-Host 'UNINSTALL DONE.' -ForegroundColor Green

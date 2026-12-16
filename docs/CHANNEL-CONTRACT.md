@@ -112,3 +112,10 @@ HTTP 侧用 `AbortController` 主动 abort。**外挂调用方自己包一层时
 - 不许把"页面出现 JSON"当成功：canary + 连续两次长度稳定才算收完。
 - 不许把上一轮答案当本轮答案：`send` 之前必须对 body 做快照，只认新长出来的那段。
 - 不许为了过测试去放宽 `textMatched` 的三段锚（首锚 / 中锚 / 尾锚）。
+## 8 2026-12-16 新增通道（非 CDP 两类）
+
+- `kind:"dsh"`：DSH Desktop 本机 JSON-RPC bridge（TCP NDJSON）。端点/端口/token 从 `%USERPROFILE%\.dsh\agents-anywhere\bridge\endpoint.json` 现读；先 `initialize`，`catalog.listModels` + `listPermissions` 动态选（权限优先 read-only），`session.createAndStart` / `session.startTurn`，`session.getSnapshot` 取 `watermark.seq` 基线后的 assistant 条目，等 `turn.end`。会话名固定前缀 `moa-probe-*`，不碰用户已有会话。模块 `clients/dsh_jsonrpc.mjs`。
+- `kind:"cdp" module:"doubao"`：豆包桌面 CDP。`open()` 先在 UI 点「新对话」再 attach；`protectedIds` 内会话只作点击来源、绝不注入；新对话开不出来抛 `E_NO_PAGE`。模块 `clients/doubao_cdp.mjs`。
+- `kind:"webbridge"`：浏览器扩展桥（`GET http://127.0.0.1:10086/status` 探活）。本版只做探测，不实现发送会话（Kimi 网页未登录时发送必 `E_AUTH`）。
+- 新增 CDP 客户端一律先跑 `node clients/probe.mjs --client <id>`；`--ask` 默认不校验 JSON 回执，需要时加 `--expect-json`。
+- 会话可提供 `snapshot()` 返回发送前的 `document.body.innerText` 基线；`readAnswer` 必须等「非生成中 + 长度连续稳定」，不允许只看提示词回声里的 canary 就判完成。

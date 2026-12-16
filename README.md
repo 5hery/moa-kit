@@ -25,16 +25,45 @@
 
 | 客户端 id | 接入方式 | 注入 / 发送 / 取答 | 默认超时 | 单轮上限 | 等级 | 证据 |
 |---|---|---|---|---|---|---|
-| `qwenwork` | CDP 9334，`QwenWorkCN.exe` | `[contenteditable="true"]` / `button[aria-label="发送消息"]` / `body.innerText` + canary 连续两次稳定 | 300 s | 7 000 字符 | **A** | 2026-12-12 实跑 rc=0、17.9 s、1 564 字含 canary |
-| `qw_drive` | 同 `qwenwork`（驱动壳） | 同上，额外要求页面出现"任务已完成" | 300 s | 7 000 字符 | **A** | 同上（`logs/adapters.jsonl` 有 `client=qw_drive code=OK`） |
+| `dsh` | DSH Desktop 本机 JSON-RPC bridge（TCP NDJSON；端口/token 现读 `%USERPROFILE%\.dsh\agents-anywhere\bridge\endpoint.json`） | `initialize` / `catalog.listModels` + `listPermissions` 动态选 model 与 read-only 权限 / `session.createAndStart` 或 `startTurn` / `session.getSnapshot` 等 `turn.end` | 240 s | 7 000 字符 | **A** | 2026-12-16 实跑 rc=0、14 142 ms、6 字含 canary `C-d5a1`（`evidence/dsh/report.json`） |
+| `doubao-cdp` | CDP 9444，`Doubao.exe --remote-debugging-port=9444 --remote-allow-origins=*` | 先点「新对话」（不往正在跑的会话注入）/ `[data-testid="chat_input_input"] [contenteditable="true"]` / Enter 或发送按钮 / `body.innerText` + 停止生成判定 | 240 s | 7 000 字符 | **A** | 2026-12-16 实跑 rc=0、205 712 ms、502 字含 canary `C-4b2e`（`evidence/doubao/report.json`） |
+| `qwenwork` | CDP 9334，`Launcher.exe --remote-debugging-port=9334` | `[contenteditable="true"]` / `button[aria-label="发送消息"]` / `body.innerText` + 生成中判定 + 连续两次稳定 | 300 s | 7 000 字符 | **B** | 2026-12-16 复测：probe OK、注入+发送成功，模型回「积分已耗尽」→ rc=17 `E_MODEL_NOT_READY`；2026-12-12 曾 rc=0（未落 raw） |
+| `qw_drive` | 同 `qwenwork`（驱动壳 `scripts/qw_drive.mjs`） | 同上，另需 `--prompt-file` | 300 s | 7 000 字符 | **B** | 同 `qwenwork` 本轮状态 |
+| `kimi-webbridge` | Kimi Browser Extension 桥 `127.0.0.1:10086`（`POST /command`） | 守护进程+扩展在线、页面可开、输入框 fill 成功；回车弹登录框，未取到回答 | 180 s | 6 000 字符 | **B** | 2026-12-16 实测 rc=18 `E_AUTH`（浏览器里 kimi.com 未登录；`evidence/kimi/report.json`） |
+| `kimi` | CDP 9501（`Kimi.exe --remote-debugging-port=9501`） | 3.2.33.50 打包层拦截调试开关，带参重启后 9501 无 `/json/version`（仅内部 RPC 57492 在监听） | 180 s | 6 000 字符 | **C** | 2026-12-16 实测 `E_CDP_DOWN`（`evidence/kimi/report.json`） |
 | `http-openai` | HTTPS `…/chat/completions` | 无（一次性请求）/ 无 / `choices[0].message.content` | 180 s | 受模型上下文限制，本包不设内联上限 | **A** | 2026-12-14 实测 Kimi `k2d8-preview` rc=0、5 967 ms、canary 命中 |
 | `qwen`（CLI） | `node scripts/dispatch_cn.mjs --cli qwen` | `cli-entry.js -o json`，取 `type:"result"` | 180 s | 7 000 字符（超出拒发） | **A** | 三次同题 29.4 / 74.0 / 80.3 s；前缀缓存命中 99.86% |
 | `qianwen` | CDP 9333，`Qianwen.exe` | `textarea.ant-input` / **回车**（无稳定按钮）/ 同上 | 240 s | 6 000 字符 | **B** | 四次 `E_TIMEOUT`（45/60 s）；手工链路两次成功，自动化回车后页面不再产出 |
 | `cherry` | CDP 9442 | `textarea.ant-input` / `i.icon-ic_send` / 同上 | 180 s | 6 000 字符 | **B** | `E_AUTH`：页面原文"如果没有配置 API 密钥，请前往设置"；Ollama 11434 未监听 |
-| `doubao-cdp` | CDP 9444 | 待探测（`moa.config.json` 里给 selector 即可启用） | 240 s | — | **B** | 2026-12-14 实测 9444 **未监听**；豆包为单实例客户端，改启动参数需重启，会中断正在跑的会话，故本轮未强行接管 |
-| `doubao` | dispatch 派子 agent | 无 CLI / 无调试口 | 240 s | — | **C** | 注册表里只做存在性检查 |
+| `doubao` | dispatch 派子 agent（旧条目保留） | 无 CLI / 无调试口 | 240 s | — | **C** | 注册表里只做存在性检查 |
 | `codex` | `~/.codex/config.toml` | app-server 走 stdio | 240 s | — | **C** | 注册表只做配置检查（有无 `model =`） |
 | `codearts` / `qoder` / `codebuddy` | 本地可执行文件 | `dispatch_cn.mjs` 三个旧通道 | 240 s | 7 000 字符 | **B** | 代码在、`--selftest` 14/14 覆盖判读分支；本机未接可真跑的模型凭据 |
+
+等级口径：**A** = 本轮真跑落盘 raw + 退出码且 canary 命中；**B** = 通道/端口/进程在但没跑通（含账号额度、网页未登录这类非通道故障）；**C** = 客户端在装但无可用通道。
+每个通道的实测细节在 `evidence/<channel>/report.json`，实跑摘要由 `probe --ask` 写进 `clients/_realruns.json`，`clients/能力矩阵.md` 由 `node clients/probe.mjs --write-matrix` 生成。
+
+### 让桌面客户端带调试口（Electron 通用）
+
+CDP 通道要求客户端启动时带 `--remote-debugging-port=<port>`。两条硬坑：
+
+1. 环境变量里有 `ELECTRON_RUN_AS_NODE` 时，Electron 客户端会退化成 node 直接退出——启动子进程前要清掉：
+   `cmd /c set "ELECTRON_RUN_AS_NODE=" && start "" "<exe>" --remote-debugging-port=9444`
+2. 已经开着的实例不会因为再带参启动就开端口，需先完全退出再带参启动。
+
+仓库附带 `scripts/start-clients.ps1`（纯 ASCII、PS5.1 可跑、无需管理员）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client all
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client qwenwork   # Launcher.exe 9334
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client doubao     # Doubao.exe 9444
+```
+
+| 客户端 | 启动入口（按本机安装位置推导） | 端口 | 备注 |
+|---|---|---|---|
+| 千问办公 | `%LOCALAPPDATA%\Programs\QwenWorkCN\Launcher.exe` | 9334 | 直接启 `QwenWorkCN.exe` 实测数秒后自行退出，必须走 `Launcher.exe` |
+| 豆包 | `%LOCALAPPDATA%\Doubao\Application\app\Doubao.exe` | 9444 | 另带 `--remote-allow-origins=*`；启动后是全新会话页，`doubao-cdp` 每次先点「新对话」再注入 |
+| DSH | 无需启动参数 | 动态 | DSH Desktop 自带 bridge 端口，从 `endpoint.json` 现读 |
+| Kimi | `%LOCALAPPDATA%\Programs\Kimi\Kimi.exe` | 9501 | 3.2.33.50 实测拦截调试开关，端口不会起来 |
 
 想让上表多一行：不改代码，在 `%USERPROFILE%\.moa\config.json` 的 `clients` 段加一条端口与选择器即可（见 `docs/CHANNEL-CONTRACT.md` §6）。
 
@@ -68,6 +97,10 @@ moa doctor
 > 安装脚本用的是注册表级 `[Environment]::SetEnvironmentVariable(...,'User')`，不是 `setx`：
 > 没有 1024 字符截断问题，但同样不会广播给已开着的窗口，也不会广播给已运行的 explorer——
 > 所以新开终端仍找不到 `moa` 时，注销重登一次（或重启资源管理器）即可，命令本身已经可用。
+>
+> **Win11 家庭版注意**：系统默认 ExecutionPolicy 为 `Restricted`，直接 `.\install.ps1` 会被拦；
+> 用上面的 `-ExecutionPolicy Bypass -File`，或先执行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`（无需管理员）。
+> 安装与卸载全程只写 HKCU 与 `%USERPROFILE%`，不调 gpedit、不写 HKLM、不需要管理员。
 
 `install.ps1` 只做四件事：查前置（node/python）→ 写 `%USERPROFILE%\.moa\config.json` →
 生成 `%USERPROFILE%\.moa\bin\moa.cmd` 并追加到用户 PATH → 调 `moa init` 生成密钥对与外盘锚。它不联网、不装包、不改系统设置。

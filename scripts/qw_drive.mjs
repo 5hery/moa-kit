@@ -55,6 +55,7 @@ async function main() {
       focus: () => base.focus(),
       paste: (p, t) => base.paste(p, t),
       send: () => base.sendMsg(),
+      snapshot: () => base.snapshot(),
       readAnswer: (o) => base.readAnswer(o),
       close: () => base.close(),
     };
@@ -62,7 +63,7 @@ async function main() {
 
   let r = null;
   for (let attempt = 1; attempt <= RETRY.maxAttempts; attempt++) {
-    r = await runOnce(makeSession(), { client: 'qw_drive', op: 'qw_drive', prompt, canary, expectJson: !!canary, timeoutMs, logPath, attempt });
+    r = await runOnce(makeSession(), { client: 'qw_drive', op: 'qw_drive', prompt, canary, expectJson: has('expect-json'), timeoutMs, logPath, attempt });
     if (!shouldRetry(r.code, attempt)) break;
     logLine({ client: 'qw_drive', op: 'qw_drive', ms: r.ms, code: r.code, attempt, detail: 'retrying' }, logPath);
     await sleep(RETRY.backoffMs);

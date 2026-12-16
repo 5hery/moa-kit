@@ -96,7 +96,7 @@ async function init() {
 }
 
 // ---------------- doctor ----------------
-function doctor() {
+async function doctor() {
   const rows = [];
   const add = (id, status, detail) => rows.push({ id, status, detail });
   const major = Number(process.versions.node.split('.')[0]);
@@ -139,6 +139,15 @@ function doctor() {
 
   add('cwd_length', process.cwd().length < 150 ? 'PASS' : 'WARN', process.cwd() + `（${process.cwd().length} 字符）`);
 
+  // 客户端 exe 存在性（只读 WARN，不影响 PASS/FAIL 总判；通道可选）
+  try {
+    const { CLIENTS } = await import('../clients/adapters.mjs');
+    for (const [id, c] of Object.entries(CLIENTS)) {
+      if (!['cdp', 'dsh', 'webbridge'].includes(c.kind)) continue;
+      add('client_exe_' + id, c.exe ? 'PASS' : 'WARN', c.exe || '未找到客户端 exe（装好后该通道才可用）');
+    }
+  } catch (e) { add('clients_registry', 'WARN', String((e && e.message) || e)); }
+
   console.log(JSON.stringify({ checks: rows, verdict: rows.some((r) => r.status === 'FAIL') ? 'FAIL' : 'PASS' }, null, 2));
   return rows.some((r) => r.status === 'FAIL') ? 1 : 0;
 }
@@ -161,7 +170,7 @@ function listClients() {
 let code;
 switch (cmd) {
   case 'init': code = await init(); break;
-  case 'doctor': code = doctor(); break;
+  case 'doctor': code = await doctor(); break;
   case 'clients': code = await listClients(); break;
   case 'test': code = runNode('tests/run_tests.mjs', rest); break;
   case 'dispatch': code = runNode('scripts/dispatch_cn.mjs', rest); break;

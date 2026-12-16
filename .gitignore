@@ -24,6 +24,9 @@ moa.config.json
 tests/_tmp/
 clients/_matrix.json
 clients/_realruns.json
+clients/能力矩阵.md
+evidence/
+scratch/
 
 # 依赖与系统垃圾
 node_modules/

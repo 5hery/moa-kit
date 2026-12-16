@@ -2,6 +2,29 @@
 
 所有条目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，版本号按 SemVer。
 
+## [1.1.0] — 2026-12-16
+
+四条桌面通道真机实测（DSH / 豆包 CDP / 千问办公 / Kimi），并把 1.0.0 的 Win11 家庭版安装边角修掉。
+
+### Added
+- `clients/dsh_jsonrpc.mjs`：DSH Desktop 本机 JSON-RPC bridge（TCP NDJSON）。端点每次现读 `%USERPROFILE%\.dsh\agents-anywhere\bridge\endpoint.json`；`catalog.listModels` / `listPermissions` 动态选模型与 `read-only` 权限；专用会话 `moa-probe-*`，用 `snapshot.watermark.seq` 基线 + 等 `turn.end` 只取本轮 assistant 文本。实测 **A**：rc=0、14 142 ms、6 字含 canary。
+- `clients/doubao_cdp.mjs`：豆包桌面端 CDP 9444 通道。`open()` 先在 UI 点「新对话」，受保护会话 id 只作点击来源、绝不注入；输入区 `[data-testid="chat_input_input"] [contenteditable="true"]`，Enter 发送，停止生成按钮用于判完成。实测 **A**：rc=0、205 712 ms、502 字含 canary。
+- `clients/adapters.mjs` 注册 `dsh`、`doubao-cdp`、`kimi`（CDP 9501，本版 **C**：3.2.33.50 打包层拦截调试开关）、`kimi-webbridge`（10086 扩展桥，本版 **B**：守护进程+扩展在线，浏览器内 kimi.com 未登录 → `E_AUTH`）。
+- `scripts/start-clients.ps1`：给 Win11 家庭用户一键带调试口启动桌面客户端（纯 ASCII、PS5.1、无管理员；清 `ELECTRON_RUN_AS_NODE`，轮询 `/json/version`）。
+- `tests/run_tests.mjs`：69 → 72 条（`channel_registry_runners`、`classify_quota_short_only`、`cdp_session_send_not_shadowed`）。
+
+### Fixed
+- `clients/adapters.mjs`：`CdpSession.send()` 与底层 CDP RPC 同名互相覆盖，`runOnce` 的 `send(tmo)` 会把数字当 method 发出去 → RPC 改名 `cdp()`，补契约 `send()` 与 `busy()` 生成中判定；`readAnswer` 在生成中不再因提示词回声里的 canary 提前判完成。
+- `clients/adapters.mjs`：`readAnswer` 对「积分已耗尽/积分不足/余额不足」等额度提示抛 `E_MODEL_NOT_READY`；`contract.mjs` 的 `MODEL_RE` 补同组词。
+- `clients/probe.mjs` / `scripts/qw_drive.mjs`：`--ask` 的 `expectJson` 不再绑死 `!!canary`（改 `--expect-json`）；`qw_drive` 会话壳补 `snapshot()`。
+- `install.ps1`：前置检查失败立即 `exit 1`（不再继续跑 init/doctor 报错堆叠）；node 版本解析防异常；PATH 阈值 4096；`RepoRoot.TrimEnd('\')`；已有密钥时提示 `-SkipInit`；SYNOPSIS 写明 Win11 Home 默认 Restricted 的两种放行方式。
+- `uninstall.ps1`：`-PurgeKeys` 跟随 `config.json` 的 `keysDir`/`anchorFile`；检测系统 PATH 残留。
+- `doctor.ps1`：node 缺失时给出提示并 `exit 2`。
+- `bin/moa.mjs`：`doctor` 增加客户端 exe 存在性检查（只读 WARN）。
+
+### Changed
+- README 通道矩阵按 2026-12-16 实测等级更新（A：dsh、doubao-cdp、http-openai、qwen CLI；B：qwenwork/qw_drive 本轮），新增「让桌面客户端带调试口」一节。
+
 ## [1.0.0] — 2026-12-14
 
 首个可发布版本：把已有的多智能体协同件收成一个包，并补上"别的机器也能装"的部分。

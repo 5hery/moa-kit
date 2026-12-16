@@ -72,7 +72,7 @@ export function logLine({ client, op, ms, code, attempt = 1, detail = '' }, logP
 const SHORT_LIMIT = 300;
 export { SHORT_LIMIT };
 const AUTH_RE = /请先登录|登录已失效|未登录|重新登录|认证失败|鉴权失败|401|403|unauthorized|invalid api key|密钥无效|apikey 无效|配置密钥|模型提供商|connection error|econnrefused|连接失败|连接被拒绝/i;
-const MODEL_RE = /模型未就绪|模型加载|排队中|正在准备|请稍后再试|额度已用尽|额度不足|今日额度|quota|rate limit|429/i;
+const MODEL_RE = /模型未就绪|模型加载|排队中|正在准备|请稍后再试|额度已用尽|额度不足|今日额度|积分已耗尽|积分不足|积分用尽|余额不足|quota|rate limit|429/i;
 const BUSY_RE = /正在生成|上一轮|请等待|busy/i;
 
 export function classify(text, { canary = '', expectJson = false } = {}) {

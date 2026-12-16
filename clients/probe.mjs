@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLIENTS, clientIds, getClient, makeCdpSession, probeCapabilities, probeConfig } from './adapters.mjs';
+import { CLIENTS, clientIds, getClient, makeRunner, probeCapabilities, probeConfig } from './adapters.mjs';
 import { lastReviewerJson, logLine, rcOf, runWithRetry, codeOf } from './contract.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,8 +52,8 @@ async function main() {
     const canary = val('canary', '') || '';
     const out = val('out');
     const timeoutMs = Number(val('timeout', '0')) ? Number(val('timeout')) * 1000 : getClient(id).timeoutMs;
-    const r = await runWithRetry(() => makeCdpSession(id), {
-      client: id, op: 'ask', prompt, canary, expectJson: !!canary, timeoutMs,
+    const r = await runWithRetry(() => makeRunner(id), {
+      client: id, op: 'ask', prompt, canary, expectJson: has('expect-json'), timeoutMs,
       logPath: resolve(HERE, '..', 'logs', 'adapters.jsonl'),
     });
     if (out && r.answer) writeFileSync(resolve(out), r.answer, 'utf8');

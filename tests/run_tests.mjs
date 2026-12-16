@@ -452,6 +452,40 @@ cases.push(await (async () => {
   return { name: 'http_session_six_methods', ok, code: ok ? 0 : 3, out: `missing=${miss.join(',') || 'none'}` };
 })());
 
+cases.push(await (async () => {
+  // ⑦ 2026-12-16 四条真通道接入：注册表 + runner 六方法 + 额度提示判读
+  const AD = await import('../clients/adapters.mjs');
+  const want = ['dsh', 'doubao-cdp', 'kimi', 'kimi-webbridge', 'qwenwork'];
+  const missing = want.filter((id) => !AD.CLIENTS[id]);
+  const runnerOk = ['dsh', 'doubao-cdp', 'kimi', 'qwenwork'].every((id) => {
+    const s = AD.makeRunner(id);
+    return ['open', 'focus', 'paste', 'send', 'snapshot', 'readAnswer', 'close'].every((m) => typeof s[m] === 'function');
+  });
+  let usage = '';
+  try { AD.makeRunner('doubao'); } catch (e) { usage = e.code || ''; }
+  const ok = missing.length === 0 && runnerOk && usage === 'E_USAGE'
+    && AD.CLIENTS['doubao-cdp'].module === 'doubao'
+    && /agents-anywhere/.test(AD.CLIENTS.dsh.endpointFile);
+  return { name: 'channel_registry_runners', ok, code: ok ? 0 : 3, out: `missing=${missing.join(',') || 'none'} runner=${runnerOk} usage=${usage}` };
+})());
+
+cases.push(await (async () => {
+  // ⑧ 账号额度提示（千问办公 2026-12-16 实测文案）要判 E_MODEL_NOT_READY，且长正文不误判
+  const c1 = CL.classify('积分已耗尽：您当前周期的剩余积分已经耗尽，可以选择升级订阅计划或充值积分。', {});
+  const c2 = CL.classify('积分已耗尽'.repeat(100) + '正常回答正文', {});
+  const ok = c1 === 'E_MODEL_NOT_READY' && c2 !== 'E_MODEL_NOT_READY';
+  return { name: 'classify_quota_short_only', ok, code: ok ? 0 : 3, out: `short=${c1} long=${c2}` };
+})());
+
+cases.push(await (async () => {
+  // ⑨ CdpSession 的契约 send() 不再和底层 CDP RPC 重名（2026-12-16 修：runOnce 的 send(tmo) 会把数字当 method 发出去）
+  const AD = await import('../clients/adapters.mjs');
+  const s = AD.makeCdpSession('qwenwork');
+  const ok = typeof s.send === 'function' && typeof s.sendMsg === 'function' && typeof s.cdp === 'function'
+    && typeof s.busy === 'function' && typeof s.snapshot === 'function';
+  return { name: 'cdp_session_send_not_shadowed', ok, code: ok ? 0 : 3, out: `send=${typeof s.send} cdp=${typeof s.cdp} busy=${typeof s.busy}` };
+})());
+
 const bad = cases.filter((c) => !c.ok);
 for (const c of cases) console.log((c.ok ? 'PASS ' : 'FAIL ') + c.name.padEnd(26) + 'rc=' + c.code + '  ' + c.out);
 console.log(bad.length ? 'FAILED ' + bad.length + '/' + cases.length : 'ALL PASS ' + cases.length + '/' + cases.length);

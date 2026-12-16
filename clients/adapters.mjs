@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { classify, lastReviewerJson, textMatched } from './contract.mjs';
 import { loadConfig, applyClientOverrides } from '../lib/config.mjs';
+import { makeDshSession, probeDsh as probeDshBridge } from './dsh_jsonrpc.mjs';
+import { makeDoubaoSession, probeDoubao } from './doubao_cdp.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message || code), { code });
 const LOCAL = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
@@ -36,7 +38,7 @@ const flatExe = (p) => (p && existsSync(p) ? p : null);
 // ---------------- 注册表 ----------------
 export const CLIENTS = {
   qwenwork: {
-    id: 'qwenwork', label: '千问办公 QwenWorkCN 2.5.1', kind: 'cdp', port: 9334,
+    id: 'qwenwork', label: '千问办公 QwenWorkCN（桌面端）', kind: 'cdp', port: 9334,
     exe: newestExe(join(LOCAL, 'Programs', 'QwenWorkCN'), 'QwenWorkCN.exe'),
     match: [], // 空 = 取第一个可连接页面
     editor: ['[contenteditable="true"]', 'textarea'],
@@ -82,6 +84,36 @@ export const CLIENTS = {
     match: [], editor: ['[contenteditable="true"]'], send: ['button[aria-label="发送消息"]'], answer: 'body',
     timeoutMs: 300000, maxChars: 7000, uiVariants: ['同 qwenwork；额外要求"任务已完成"文案 + 连续两次稳定'],
   },
+  dsh: {
+    id: 'dsh', label: 'DSH Desktop（本机 JSON-RPC bridge）', kind: 'dsh', port: null,
+    exe: flatExe(join(process.env.ProgramFiles || 'C:\\Program Files', 'DSH Desktop', 'DSH Desktop.exe'))
+      || newestExe(join(LOCAL, 'Programs', 'DSH Desktop'), 'DSH Desktop.exe'),
+    endpointFile: join(homedir(), '.dsh', 'agents-anywhere', 'bridge', 'endpoint.json'),
+    timeoutMs: 240000, maxChars: 7000,
+    uiVariants: ['TCP NDJSON JSON-RPC 2.0；端口与 token 每次现读 endpoint.json，不写死；专用会话 moa-probe-*'],
+  },
+  'doubao-cdp': {
+    id: 'doubao-cdp', label: '豆包桌面客户端（CDP 9444）', kind: 'cdp', module: 'doubao', port: 9444,
+    exe: flatExe(join(LOCAL, 'Doubao', 'Application', 'app', 'Doubao.exe')),
+    match: ['doubao-chat'], editor: ['[data-testid="chat_input_input"] [contenteditable="true"]'],
+    send: ['[data-testid="chat_input"] button'], answer: 'body', enterToSend: true,
+    protectedIds: ['38459992389111042'],
+    timeoutMs: 240000, maxChars: 7000,
+    uiVariants: ['先点「新对话」再注入；受保护会话 id 不允许注入；输入区 data-testid=chat_input_input；停止生成按钮用于判完成'],
+  },
+  kimi: {
+    id: 'kimi', label: 'Kimi 桌面客户端（CDP 9501）', kind: 'cdp', port: 9501,
+    exe: flatExe(join(LOCAL, 'Programs', 'Kimi', 'Kimi.exe')),
+    match: [], editor: ['[contenteditable="true"]', 'textarea'], send: [], enterToSend: true, answer: 'body',
+    timeoutMs: 180000, maxChars: 6000,
+    uiVariants: ['3.2.33.50 打包层拦截调试开关，实测 9501 无 DevTools 端点；选择器为网页 ARIA 树候选，未在桌面 CDP 实测'],
+  },
+  'kimi-webbridge': {
+    id: 'kimi-webbridge', label: 'Kimi Browser Extension（webbridge 10086）', kind: 'webbridge', port: 10086,
+    exe: flatExe(join(homedir(), '.kimi-webbridge', 'bin', 'kimi-webbridge.exe')),
+    timeoutMs: 180000, maxChars: 6000,
+    uiVariants: ['浏览器扩展桥：POST /command {action,args,session}；本机实测 Kimi 网页未登录，发送被登录墙挡住（E_AUTH）'],
+  },
 };
 export const clientIds = () => Object.keys(CLIENTS);
 export const getClient = (id) => CLIENTS[id] || null;
@@ -125,7 +157,7 @@ class CdpSession {
     return this;
   }
 
-  send(method, params = {}) {
+  cdp(method, params = {}) {
     return new Promise((res, rej) => {
       const i = ++this.id;
       const t = setTimeout(() => rej(fail('E_TIMEOUT', method)), 10000);
@@ -135,14 +167,14 @@ class CdpSession {
   }
 
   async ev(expr) {
-    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    const r = await this.cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
     if (r.result && r.result.exceptionDetails) throw fail('E_UNKNOWN', r.result.exceptionDetails.text || 'eval error');
     return r.result?.result?.value;
   }
 
   async click(x, y) {
     for (const type of ['mousePressed', 'mouseReleased']) {
-      await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await this.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     }
   }
 
@@ -174,9 +206,9 @@ class CdpSession {
       if (!has) continue;
       this.editorSel = sel;
       try {
-        const doc = await this.send('DOM.getDocument', { depth: 1 });
-        const q = await this.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: sel });
-        if (q.result && q.result.nodeId) await this.send('DOM.focus', { nodeId: q.result.nodeId });
+        const doc = await this.cdp('DOM.getDocument', { depth: 1 });
+        const q = await this.cdp('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: sel });
+        if (q.result && q.result.nodeId) await this.cdp('DOM.focus', { nodeId: q.result.nodeId });
       } catch {}
       await new Promise((r) => setTimeout(r, 300));
       return true;
@@ -201,10 +233,10 @@ class CdpSession {
   async clearEditor() {
     await this.focus();
     for (const type of ['rawKeyDown', 'keyUp']) {
-      await this.send('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, ...(type === 'rawKeyDown' ? { commands: ['selectAll'] } : {}) });
+      await this.cdp('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, ...(type === 'rawKeyDown' ? { commands: ['selectAll'] } : {}) });
     }
     for (const type of ['rawKeyDown', 'keyUp']) {
-      await this.send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+      await this.cdp('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
     }
     await new Promise((r) => setTimeout(r, 400));
     return (await this.editorLen()) <= 1;   // 空的 contenteditable 常剩一个换行，算已清空
@@ -252,7 +284,7 @@ class CdpSession {
       }
     }
     for (let i = 0; i < text.length; i += 1200) {
-      await this.send('Input.insertText', { text: text.slice(i, i + 1200) });
+      await this.cdp('Input.insertText', { text: text.slice(i, i + 1200) });
       await new Promise((r) => setTimeout(r, 60));
     }
     let last = '';
@@ -278,7 +310,7 @@ class CdpSession {
       if (!done) throw fail('E_CLIPBOARD', errs.join(' | ').slice(0, 180));
     }
     for (const type of ['rawKeyDown', 'keyUp']) {
-      await this.send('Input.dispatchKeyEvent', {
+      await this.cdp('Input.dispatchKeyEvent', {
         type, key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86,
         ...(type === 'rawKeyDown' ? { commands: ['paste'] } : {}),
       });
@@ -318,8 +350,8 @@ class CdpSession {
       for (let i = 0; i < 3; i++) {
         await this.focus();
         await new Promise((r) => setTimeout(r, 250));
-        await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
-        await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+        await this.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+        await this.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
         await new Promise((r) => setTimeout(r, 1200));
         const after = String(await this.editorText() || '');
         if (!after || after.length < before.length * 0.5) { this.sendSel = 'Enter'; return true; }
@@ -327,6 +359,26 @@ class CdpSession {
       throw fail('E_SEND_DISABLED', `回车 3 次输入框没被清空（${before.length} 字仍在）`);
     }
     throw fail('E_NO_SEND_BUTTON', `${sawButton ? '按钮点了没反应，' : ''}试过 ${this.spec.send.join(' | ') || '(未配置选择器)'}`);
+  }
+
+  // contract.runOnce 的 send 步骤（无参）；底层 CDP RPC 已改名 cdp()，避免同名覆盖。
+  async send() { return this.sendMsg(); }
+
+  // 生成中判定：页面上可见的"正在思考/正在生成/停止生成…"状态。页面没这些字样时恒为 false。
+  async busy() {
+    try {
+      return await this.ev(`(() => {
+        const kws = ['正在思考', '正在生成', '停止生成', '停止回答', '结束生成', '思考中'];
+        for (const e of document.querySelectorAll('button,[role="button"],span,div,p')) {
+          const r = e.getBoundingClientRect();
+          if (!(r.width > 0 && r.height > 0)) continue;
+          if (e.children.length > 3) continue;
+          const t = (e.innerText || e.getAttribute('aria-label') || '').trim();
+          if (t && t.length <= 12 && kws.some((k) => t === k || t.includes(k))) return true;
+        }
+        return false;
+      })()`);
+    } catch { return false; }
   }
 
   async snapshot() { return (await this.ev('document.body.innerText')) || ''; }
@@ -356,7 +408,7 @@ class CdpSession {
     return '';
   }
 
-  async readAnswer({ canary = '', timeoutMs = 240000, baseline = '' } = {}) {
+  async readAnswer({ prompt = '', canary = '', timeoutMs = 240000, baseline = '' } = {}) {
     const deadline = Date.now() + timeoutMs;
     let last = '', stable = 0, seen = '';
     while (Date.now() < deadline) {
@@ -365,19 +417,27 @@ class CdpSession {
       // 只认发送之后新写进页面的内容
       const txt = baseline && full.length > baseline.length && full.startsWith(baseline) ? full.slice(baseline.length) : full;
       const hit = canary ? txt.includes(canary) : /\{\s*"reviewer"|[\u4e00-\u9fa5A-Za-z0-9]{40,}/.test(txt);
-      if (txt.length === last.length && hit) stable++;
+      // 生成中（"正在思考/停止生成"）即使文本暂时不变也不算完成——否则提示词回声里的 canary 会让首轮就假通过
+      const generating = await this.busy();
+      if (txt.length === last.length && hit && !generating) stable++;
       else stable = 0;
       if (hit) seen = txt;
       last = txt;
-      // 完成判据：出现目标标记 + 连续两次长度不变（页面渲染完）
-      if (stable >= 2) return seen;
+      // 完成判据：出现目标标记 + 不在生成中 + 连续两次长度不变（页面渲染完）
+      if (stable >= 2) {
+        if (/积分已耗尽|积分不足|积分用尽|余额不足|额度已用尽|quota exceeded/i.test(txt)) throw fail('E_MODEL_NOT_READY', '账号额度提示：' + txt.slice(-120));
+        return seen;
+      }
       // 本页没命中：扫同客户端其它页面（千问会话可能落在另一个 target）
       if (!seen && canary) {
         const other = await this.scanOtherPages(canary);
         if (other) return other;
       }
     }
-    if (seen) return seen;
+    if (seen) {
+      if (/积分已耗尽|积分不足|积分用尽|余额不足|额度已用尽|quota exceeded/i.test(seen)) throw fail('E_MODEL_NOT_READY', '账号额度提示：' + seen.slice(-120));
+      return seen;
+    }
     throw fail('E_TIMEOUT', `${Math.round(timeoutMs / 1000)}s 无目标内容`);
   }
 
@@ -389,6 +449,36 @@ export const makeCdpSession = (id) => {
   if (!spec) throw fail('E_CLIENT_UNKNOWN', id);
   if (spec.kind !== 'cdp') throw fail('E_USAGE', `${id} 不是 CDP 客户端（kind=${spec.kind}）`);
   return new CdpSession(spec);
+};
+
+// contract.runOnce 需要的六步外壳（send 无参；CdpSession 自身保留 sendMsg）。
+export const makeCdpRunner = (id) => {
+  const base = makeCdpSession(id);
+  return {
+    spec: base.spec,
+    open: () => base.open(),
+    focus: (t) => base.focus(t),
+    paste: (p, t) => base.paste(p, t),
+    send: () => base.sendMsg(),
+    snapshot: () => base.snapshot(),
+    readAnswer: (o) => base.readAnswer(o),
+    close: () => base.close(),
+  };
+};
+
+// 按 kind 取 runOnce 可用的 session（CDP 走 makeCdpRunner；DSH 走 JSON-RPC 适配器）。
+export const makeRunner = (id) => {
+  const spec = getClient(id);
+  if (!spec) throw fail('E_CLIENT_UNKNOWN', id);
+  if (spec.kind === 'cdp' && spec.module === 'doubao') {
+    return makeDoubaoSession({
+      port: spec.port, timeoutMs: spec.timeoutMs,
+      protectedIds: spec.protectedIds, exe: spec.exe,
+    });
+  }
+  if (spec.kind === 'cdp') return makeCdpRunner(id);
+  if (spec.kind === 'dsh') return makeDshSession({ endpointFile: spec.endpointFile, timeoutMs: spec.timeoutMs, cwd: spec.cwd || process.cwd() });
+  throw fail('E_USAGE', `${id} 不是可直连的通道（kind=${spec.kind}），只能用 dispatch/配置探测`);
 };
 
 // ---------------- 配置文件路径的适配器（codex / doubao） ----------------
@@ -411,6 +501,47 @@ export function probeConfig(id) {
 export async function probeCapabilities(id) {
   const spec = getClient(id);
   if (!spec) return { client: id, code: 'E_CLIENT_UNKNOWN' };
+  if (spec.kind === 'dsh') {
+    const r = await probeDshBridge({ endpointFile: spec.endpointFile, namespace: 'moa-kit' });
+    const ok = r.code === 'OK';
+    return {
+      client: id, kind: 'dsh', canOpen: ok && r.initialized, canSend: ok && r.models.some((m) => m.enabled),
+      canRead: ok && r.initialized, canary: true, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars,
+      uiVariants: spec.uiVariants, editors: [], sendButtons: [],
+      title: (r.identity && (r.identity.displayName || r.identity.bridgeVersion)) || '',
+      detail: ok ? `bridge ${r.endpoint && r.endpoint.port} / ${r.models.length} models / ${r.permissions.length} perms` : r.detail,
+      code: r.code,
+    };
+  }
+  if (spec.kind === 'cdp' && spec.module === 'doubao') {
+    const r = await probeDoubao({ port: spec.port, timeoutMs: spec.timeoutMs, protectedIds: spec.protectedIds });
+    return {
+      client: id, kind: 'cdp', port: spec.port, canOpen: !!r.canOpen, canSend: !!r.canSend,
+      canRead: !!r.canRead, canary: true, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars,
+      uiVariants: spec.uiVariants, editors: r.editors || [], sendButtons: r.sendButtons || [],
+      title: r.title || '', detail: r.detail || '', code: r.code || 'E_UNKNOWN',
+    };
+  }
+  if (spec.kind === 'webbridge') {
+    try {
+      const res = await fetch(`http://127.0.0.1:${spec.port}/status`, { signal: AbortSignal.timeout(3000) });
+      const st = await res.json();
+      const ok = !!(st && st.running && st.extension_connected);
+      return {
+        client: id, kind: 'webbridge', canOpen: !!st.running, canSend: !!st.extension_connected, canRead: true,
+        canary: true, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants,
+        editors: [], sendButtons: [], title: 'Kimi Browser Extension',
+        detail: `v${st.version || ''} ext ${st.extension_version || ''}${ok ? '' : '（守护进程或扩展未连接）'}`,
+        code: ok ? 'OK' : 'E_CONFIG',
+      };
+    } catch (e) {
+      return {
+        client: id, kind: 'webbridge', canOpen: false, canSend: false, canRead: false, canary: false,
+        timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants,
+        editors: [], sendButtons: [], title: '', detail: String((e && e.message) || e), code: 'E_CDP_DOWN',
+      };
+    }
+  }
   if (spec.kind !== 'cdp') {
     const r = probeConfig(id);
     return { client: id, kind: spec.kind, canOpen: false, canSend: false, canRead: false, canary: false, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants, code: r.code, detail: r.detail };
