@@ -1,6 +1,6 @@
 {
   "name": "moa-kit",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Verifiable multi-agent orchestration kit: receipt ledger with Ed25519 chain, client adapter contract with fixed exit codes, and audit sample rules. Windows 10/11 first.",
   "license": "Apache-2.0",
   "type": "module",

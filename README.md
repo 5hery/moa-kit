@@ -37,8 +37,6 @@
 | `codex` | Codex CLI `codex exec --json -o`（VS Code 扩展内置 `codex.exe`） | stdin 传入 prompt / 无需注入 UI / 取 `agent_message` | 240 s | — | **A** | 2026-12-18 实跑 rc=0、18 834 ms、6 字含 canary `C-6d4e`（`clients/_realruns.json`） |
 | `codearts` / `qoder` / `codebuddy` | 本地可执行文件 | `dispatch_cn.mjs` 三个旧通道 | 240 s | 7 000 字符 | **B** | 代码在、`--selftest` 14/14 覆盖判读分支；本机未接可真跑的模型凭据 |
 
-> 2026-12-18：旧 `doubao`（dispatch 占位）与 `kimi`（CDP 9501，被客户端打包层封调试口）两条死通道已从注册表移除；豆包走 `doubao-cdp`，Kimi 走 `kimi-webbridge`。`scripts/start-clients.ps1` 已补 `qianwen` / `cherry`。
-
 等级口径：**A** = 本轮真跑落盘 raw + 退出码且 canary 命中；**B** = 通道/端口/进程在但没跑通（含账号额度、网页未登录这类非通道故障）；**C** = 客户端在装但无可用通道。
 每个通道的实测细节在 `evidence/<channel>/report.json`，实跑摘要由 `probe --ask` 写进 `clients/_realruns.json`，`clients/能力矩阵.md` 由 `node clients/probe.mjs --write-matrix` 生成。
 
@@ -65,7 +63,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 
 | 千问办公 | `%LOCALAPPDATA%\Programs\QwenWorkCN\Launcher.exe` | 9334 | 直接启 `QwenWorkCN.exe` 实测数秒后自行退出，必须走 `Launcher.exe` |
 | 豆包 | `%LOCALAPPDATA%\Doubao\Application\app\Doubao.exe` | 9444 | 另带 `--remote-allow-origins=*`；启动后是全新会话页，`doubao-cdp` 每次先点「新对话」再注入 |
 | DSH | 无需启动参数 | 动态 | DSH Desktop 自带 bridge 端口，从 `endpoint.json` 现读 |
-| Kimi | `%LOCALAPPDATA%\Programs\Kimi\Kimi.exe` | 9501 | 3.2.33.50 实测拦截调试开关，端口不会起来 |
+| 千问客户端 | `%LOCALAPPDATA%\Programs\Qianwen\Qianwen.exe` | 9333 | `start-clients.ps1 -Client qianwen` |
+| Cherry Studio | `%LOCALAPPDATA%\Programs\Cherry Studio\Cherry Studio.exe` | 9442 | `start-clients.ps1 -Client cherry` |
 
 想让上表多一行：不改代码，在 `%USERPROFILE%\.moa\config.json` 的 `clients` 段加一条端口与选择器即可（见 `docs/CHANNEL-CONTRACT.md` §6）。
 
@@ -139,7 +138,7 @@ node bin\moa.mjs init --force     # 生成 %USERPROFILE%\.dsh\keys 下的 Ed2551
 四道闸，从便宜到贵，任何一道非 0 都不能发版：
 
 ```powershell
-node tests\run_tests.mjs              # 期望 ALL PASS 69/69  ：契约负例集（回执字段、抽样桶、签名链三类伪造、注入判据）
+node tests\run_tests.mjs              # 期望 ALL PASS 72/72  ：契约负例集（回执字段、抽样桶、签名链三类伪造、注入判据）
 node scripts\dispatch_cn.mjs --selftest   # 期望 ALL PASS 14/14 ：假绿判定（截断/超时/非零退出/反问/解析失败/启动失败/信任目录）
 python scripts\pack_receipt.py --selftest # 期望 ALL PASS 7/7  ：页面 JSON 抽取 + canary 闸门
 node bin\moa.mjs doctor               # 期望 exit 0       ：node/python/配置/密钥/锚/台账/长路径
@@ -172,7 +171,10 @@ moa-kit/
 ├─ lib/config.mjs          本机配置读取（优先级由低到高：内置默认 → 仓库 moa.config.json → 用户 .moa\config.json → MOA_CONFIG，后者覆盖前者）
 ├─ clients/
 │  ├─ contract.mjs         码表 + 重试 + 日志 + 判读 + 注入三段锚 + 回执 JSON 抽取（唯一实现源）
-│  ├─ adapters.mjs         CDP 注册表 + CdpSession（open/focus/paste/send/readAnswer/close）
+│  ├─ adapters.mjs         CDP/DSH/CLI 注册表与 CdpSession（open/focus/paste/send/readAnswer/close）
+│  ├─ codex_cli.mjs        Codex CLI 非交互会话（codex exec --json -o）
+│  ├─ doubao_cdp.mjs       豆包 CDP 专用会话（先新对话、保护会话拒绝注入）
+│  ├─ dsh_jsonrpc.mjs      DSH Desktop 本机 JSON-RPC bridge 会话
 │  ├─ http_openai.mjs      OpenAI 兼容 HTTP 会话（同样实现这六个方法）
 │  └─ probe.mjs            只读能力探测 / 实跑入口（--all / --client / --ask）
 ├─ scripts/
@@ -185,7 +187,7 @@ moa-kit/
 │  ├─ pack_receipt.py      页面原文 → 回执 JSON（含 canary 闸门）
 │  ├─ sample_lot.py        L2 抽样（sha256(task_id) 前 8 位 mod 5）
 │  └─ ctx_audit.py         上下文层体检
-├─ tests/run_tests.mjs     69 条负例（自定位，任意目录可跑）
+├─ tests/run_tests.mjs     72 条负例（自定位，任意目录可跑）
 ├─ config/roster.json      座位名册（异族判定的唯一依据）
 ├─ templates/              任务单回执附页模板
 ├─ docs/CHANNEL-CONTRACT.md 通道接口：入参 / 退出码 / 超时 / 新增客户端

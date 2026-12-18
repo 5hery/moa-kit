@@ -2,6 +2,22 @@
 
 所有条目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，版本号按 SemVer。
 
+## [1.1.1] — 2026-12-18
+
+补齐能力矩阵里打叉的客户端通道，并移除已证实不可用的旧条目。
+
+### Added
+- `clients/codex_cli.mjs`：Codex CLI 非交互适配器（`codex exec --json -o`，stdin 传 prompt，只读取 `agent_message`）；实跑 rc=0、18 834 ms、canary `C-6d4e` 命中。
+- `scripts/start-clients.ps1` 新增 `qianwen`（9333）与 `cherry`（9442）启动分支，并把客户端工作目录改到 `%TEMP%`，不再往仓库落 `debug.log`。
+- 实测 `qianwen`（rc=0、10 129 ms、57 字）与 `cherry`（rc=0、9 309 ms、5 843 字），均命中 canary `C-3a8f`。
+
+### Removed
+- 从注册表移除旧 `doubao` dispatch 占位条目与 `kimi` 桌面 CDP 9501 死通道；豆包保留 `doubao-cdp`，Kimi 保留 `kimi-webbridge`。
+- 删除过时的 `docs/RELEASE-v1.0.0.md`。
+
+### Changed
+- README、`docs/CHANNEL-CONTRACT.md`、测试期望同步到 72/72 与当前通道矩阵；移除旧 Kimi 桌面端启动说明。
+
 ## [1.1.0] — 2026-12-16
 
 四条桌面通道真机实测（DSH / 豆包 CDP / 千问办公 / Kimi），并把 1.0.0 的 Win11 家庭版安装边角修掉。
@@ -67,4 +83,5 @@
 - **Win11 未在真机验证**：开发机是 Windows 10 22H2（Build 19045），CI 跑 `windows-2022`（Server 2022，同代内核），只能说明脚本层面兼容，不能说明 Win11 客户端行为。
 - 长提示词（约 4 KB）走 Qwen Code CLI 会接近 300 s 上限，`verdict` 会落成 `timeout`（正文可能已经完整）。
 
+[1.1.1]: https://github.com/5hery/moa-kit/releases/tag/v1.1.1
 [1.0.0]: https://github.com/5hery/moa-kit/releases/tag/v1.0.0
