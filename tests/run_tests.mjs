@@ -453,18 +453,20 @@ cases.push(await (async () => {
 })());
 
 cases.push(await (async () => {
-  // ⑦ 2026-12-16 四条真通道接入：注册表 + runner 六方法 + 额度提示判读
+  // ⑦ 2026-12-16 四条真通道接入 + 2026-12-18 清理旧死通道/补 qianwen、cherry、codex
   const AD = await import('../clients/adapters.mjs');
-  const want = ['dsh', 'doubao-cdp', 'kimi', 'kimi-webbridge', 'qwenwork'];
+  const want = ['dsh', 'doubao-cdp', 'kimi-webbridge', 'qwenwork', 'qianwen', 'cherry', 'codex'];
   const missing = want.filter((id) => !AD.CLIENTS[id]);
-  const runnerOk = ['dsh', 'doubao-cdp', 'kimi', 'qwenwork'].every((id) => {
+  const runnerOk = ['dsh', 'doubao-cdp', 'qwenwork', 'qianwen', 'cherry'].every((id) => {
     const s = AD.makeRunner(id);
     return ['open', 'focus', 'paste', 'send', 'snapshot', 'readAnswer', 'close'].every((m) => typeof s[m] === 'function');
   });
   let usage = '';
-  try { AD.makeRunner('doubao'); } catch (e) { usage = e.code || ''; }
-  const ok = missing.length === 0 && runnerOk && usage === 'E_USAGE'
+  try { AD.makeRunner('nodispatch'); } catch (e) { usage = e.code || ''; }
+  const ok = missing.length === 0 && runnerOk && usage === 'E_CLIENT_UNKNOWN'
     && AD.CLIENTS['doubao-cdp'].module === 'doubao'
+    && AD.CLIENTS.codex.kind === 'cli'
+    && !AD.CLIENTS.doubao && !AD.CLIENTS.kimi
     && /agents-anywhere/.test(AD.CLIENTS.dsh.endpointFile);
   return { name: 'channel_registry_runners', ok, code: ok ? 0 : 3, out: `missing=${missing.join(',') || 'none'} runner=${runnerOk} usage=${usage}` };
 })());

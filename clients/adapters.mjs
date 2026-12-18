@@ -11,6 +11,7 @@ import { classify, lastReviewerJson, textMatched } from './contract.mjs';
 import { loadConfig, applyClientOverrides } from '../lib/config.mjs';
 import { makeDshSession, probeDsh as probeDshBridge } from './dsh_jsonrpc.mjs';
 import { makeDoubaoSession, probeDoubao } from './doubao_cdp.mjs';
+import { makeCodexSession } from './codex_cli.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message || code), { code });
 const LOCAL = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
@@ -56,16 +57,12 @@ export const CLIENTS = {
     answer: 'body',
     timeoutMs: 240000, maxChars: 6000, uiVariants: ['小窗 mini-window-chat：textarea.ant-input + Enter 发送', '另一入口 QianwenApp\\qianwen.exe（5.2.0.298，loginitem 启动）未验证'],
   },
-  doubao: {
-    id: 'doubao', label: '豆包桌面客户端（dispatch 路径）', kind: 'dispatch', port: null,
-    exe: flatExe(join(LOCAL, 'Doubao', 'Application', 'app', 'Doubao.exe')),
-    timeoutMs: 240000, maxChars: 7000, uiVariants: ['无 CLI、无公开调试口 → dispatch 只能走豆包子 agent'],
-  },
   codex: {
-    id: 'codex', label: 'codex（VS Code 扩展 app-server）', kind: 'config', port: null,
+    id: 'codex', label: 'codex（CLI 非交互 exec）', kind: 'cli', module: 'codex', port: null,
     configPath: join(homedir(), '.codex', 'config.toml'),
-    exe: newestExe(join(homedir(), '.vscode', 'extensions'), 'codex.exe', 4),
-    timeoutMs: 240000, maxChars: 0, uiVariants: ['无聊天 UI；app-server 走 stdio，无 CDP'],
+    exe: newestExe(join(homedir(), '.vscode', 'extensions'), 'codex.exe', 4)
+      || newestExe(join(LOCAL, 'Programs', 'nodejs', 'node_modules', '@openai'), 'codex.exe', 5),
+    timeoutMs: 240000, maxChars: 0, uiVariants: ['无聊天 UI；codex exec --json -o 取最后一条 agent_message'],
   },
   cherry: {
     id: 'cherry', label: 'Cherry Studio（本地多模型客户端）', kind: 'cdp', port: 9442,
@@ -100,13 +97,6 @@ export const CLIENTS = {
     protectedIds: ['38459992389111042'],
     timeoutMs: 240000, maxChars: 7000,
     uiVariants: ['先点「新对话」再注入；受保护会话 id 不允许注入；输入区 data-testid=chat_input_input；停止生成按钮用于判完成'],
-  },
-  kimi: {
-    id: 'kimi', label: 'Kimi 桌面客户端（CDP 9501）', kind: 'cdp', port: 9501,
-    exe: flatExe(join(LOCAL, 'Programs', 'Kimi', 'Kimi.exe')),
-    match: [], editor: ['[contenteditable="true"]', 'textarea'], send: [], enterToSend: true, answer: 'body',
-    timeoutMs: 180000, maxChars: 6000,
-    uiVariants: ['3.2.33.50 打包层拦截调试开关，实测 9501 无 DevTools 端点；选择器为网页 ARIA 树候选，未在桌面 CDP 实测'],
   },
   'kimi-webbridge': {
     id: 'kimi-webbridge', label: 'Kimi Browser Extension（webbridge 10086）', kind: 'webbridge', port: 10086,
@@ -478,21 +468,22 @@ export const makeRunner = (id) => {
   }
   if (spec.kind === 'cdp') return makeCdpRunner(id);
   if (spec.kind === 'dsh') return makeDshSession({ endpointFile: spec.endpointFile, timeoutMs: spec.timeoutMs, cwd: spec.cwd || process.cwd() });
+  if (spec.kind === 'cli' && spec.module === 'codex') {
+    return makeCodexSession({ exe: spec.exe, timeoutMs: spec.timeoutMs, configPath: spec.configPath });
+  }
   throw fail('E_USAGE', `${id} 不是可直连的通道（kind=${spec.kind}），只能用 dispatch/配置探测`);
 };
 
-// ---------------- 配置文件路径的适配器（codex / doubao） ----------------
+// ---------------- 配置文件路径的适配器 ----------------
 export function probeConfig(id) {
   const spec = getClient(id);
   if (!spec) return { code: 'E_CLIENT_UNKNOWN', detail: id };
   if (id === 'codex') {
+    if (!spec.exe || !existsSync(spec.exe)) return { code: 'E_CONFIG', detail: '未找到 codex 可执行文件' };
     if (!existsSync(spec.configPath)) return { code: 'E_CONFIG', detail: `缺 ${spec.configPath}` };
     const txt = readFileSync(spec.configPath, 'utf8');
     const hasModel = /model\s*=/.test(txt);
-    return { code: hasModel ? 'OK' : 'E_CONFIG', detail: hasModel ? `config.toml ${txt.length} 字节，含 model 行` : 'config.toml 无 model 配置' };
-  }
-  if (id === 'doubao') {
-    return { code: existsSync(spec.exe) ? 'OK' : 'E_CONFIG', detail: existsSync(spec.exe) ? '客户端在装，但无 CLI/CDP：dispatch 只能派子 agent' : '客户端缺失' };
+    return { code: hasModel ? 'OK' : 'E_CONFIG', detail: hasModel ? `codex exec + config.toml ${txt.length} 字节，含 model 行` : 'config.toml 无 model 配置' };
   }
   return { code: 'E_USAGE', detail: id };
 }
@@ -520,6 +511,15 @@ export async function probeCapabilities(id) {
       canRead: !!r.canRead, canary: true, timeoutMs: spec.timeoutMs, maxChars: spec.maxChars,
       uiVariants: spec.uiVariants, editors: r.editors || [], sendButtons: r.sendButtons || [],
       title: r.title || '', detail: r.detail || '', code: r.code || 'E_UNKNOWN',
+    };
+  }
+  if (spec.kind === 'cli' && spec.module === 'codex') {
+    const cfg = probeConfig(id);
+    const ok = cfg.code === 'OK';
+    return {
+      client: id, kind: 'cli', canOpen: ok, canSend: ok, canRead: ok, canary: ok,
+      timeoutMs: spec.timeoutMs, maxChars: spec.maxChars, uiVariants: spec.uiVariants,
+      editors: [], sendButtons: [], title: 'Codex CLI', detail: cfg.detail, code: cfg.code,
     };
   }
   if (spec.kind === 'webbridge') {

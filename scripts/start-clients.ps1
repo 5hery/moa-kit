@@ -13,14 +13,14 @@
     exit it completely first and run this script again.
 
 .PARAMETER Client
-    all | qwenwork | doubao | kimi   (default: all)
+    all | qwenwork | doubao | qianwen | cherry   (default: all)
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client all
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'qwenwork', 'doubao', 'kimi')]
+    [ValidateSet('all', 'qwenwork', 'doubao', 'qianwen', 'cherry')]
     [string]$Client = 'all',
     [int]$WaitSec = 25
 )
@@ -61,7 +61,7 @@ function Start-WithCdp([string]$label, [string]$exe, [string]$extraArgs, [int]$p
         return
     }
     $cmdLine = 'set "ELECTRON_RUN_AS_NODE=" && start "" "' + $exe + '" --remote-debugging-port=' + $port + ' ' + $extraArgs
-    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmdLine -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmdLine -WorkingDirectory $env:TEMP -WindowStyle Hidden | Out-Null
     $deadline = (Get-Date).AddSeconds($WaitSec)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
@@ -84,9 +84,13 @@ if ($Client -eq 'all' -or $Client -eq 'doubao') {
     $exe = Join-Path $local 'Doubao\Application\app\Doubao.exe'
     Start-WithCdp 'doubao-cdp (Doubao)' $exe '--remote-allow-origins=*' 9444
 }
-if ($Client -eq 'all' -or $Client -eq 'kimi') {
-    $exe = Join-Path $local 'Programs\Kimi\Kimi.exe'
-    Start-WithCdp 'kimi (Kimi desktop)' $exe '' 9501
+if ($Client -eq 'all' -or $Client -eq 'qianwen') {
+    $exe = Join-Path $local 'Programs\Qianwen\Qianwen.exe'
+    Start-WithCdp 'qianwen (Qianwen)' $exe '' 9333
+}
+if ($Client -eq 'all' -or $Client -eq 'cherry') {
+    $exe = Join-Path $local 'Programs\Cherry Studio\Cherry Studio.exe'
+    Start-WithCdp 'cherry (Cherry Studio)' $exe '' 9442
 }
 
 Write-Host 'DSH needs no flag: its bridge port is read from %USERPROFILE%\.dsh\agents-anywhere\bridge\endpoint.json'

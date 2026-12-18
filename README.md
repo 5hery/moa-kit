@@ -30,14 +30,14 @@
 | `qwenwork` | CDP 9334，`Launcher.exe --remote-debugging-port=9334` | `[contenteditable="true"]` / `button[aria-label="发送消息"]` / `body.innerText` + 生成中判定 + 连续两次稳定 | 300 s | 7 000 字符 | **B** | 2026-12-16 复测：probe OK、注入+发送成功，模型回「积分已耗尽」→ rc=17 `E_MODEL_NOT_READY`；2026-12-12 曾 rc=0（未落 raw） |
 | `qw_drive` | 同 `qwenwork`（驱动壳 `scripts/qw_drive.mjs`） | 同上，另需 `--prompt-file` | 300 s | 7 000 字符 | **B** | 同 `qwenwork` 本轮状态 |
 | `kimi-webbridge` | Kimi Browser Extension 桥 `127.0.0.1:10086`（`POST /command`） | 守护进程+扩展在线、页面可开、输入框 fill 成功；回车弹登录框，未取到回答 | 180 s | 6 000 字符 | **B** | 2026-12-16 实测 rc=18 `E_AUTH`（浏览器里 kimi.com 未登录；`evidence/kimi/report.json`） |
-| `kimi` | CDP 9501（`Kimi.exe --remote-debugging-port=9501`） | 3.2.33.50 打包层拦截调试开关，带参重启后 9501 无 `/json/version`（仅内部 RPC 57492 在监听） | 180 s | 6 000 字符 | **C** | 2026-12-16 实测 `E_CDP_DOWN`（`evidence/kimi/report.json`） |
 | `http-openai` | HTTPS `…/chat/completions` | 无（一次性请求）/ 无 / `choices[0].message.content` | 180 s | 受模型上下文限制，本包不设内联上限 | **A** | 2026-12-14 实测 Kimi `k2d8-preview` rc=0、5 967 ms、canary 命中 |
 | `qwen`（CLI） | `node scripts/dispatch_cn.mjs --cli qwen` | `cli-entry.js -o json`，取 `type:"result"` | 180 s | 7 000 字符（超出拒发） | **A** | 三次同题 29.4 / 74.0 / 80.3 s；前缀缓存命中 99.86% |
-| `qianwen` | CDP 9333，`Qianwen.exe` | `textarea.ant-input` / **回车**（无稳定按钮）/ 同上 | 240 s | 6 000 字符 | **B** | 四次 `E_TIMEOUT`（45/60 s）；手工链路两次成功，自动化回车后页面不再产出 |
-| `cherry` | CDP 9442 | `textarea.ant-input` / `i.icon-ic_send` / 同上 | 180 s | 6 000 字符 | **B** | `E_AUTH`：页面原文"如果没有配置 API 密钥，请前往设置"；Ollama 11434 未监听 |
-| `doubao` | dispatch 派子 agent（旧条目保留） | 无 CLI / 无调试口 | 240 s | — | **C** | 注册表里只做存在性检查 |
-| `codex` | `~/.codex/config.toml` | app-server 走 stdio | 240 s | — | **C** | 注册表只做配置检查（有无 `model =`） |
+| `qianwen` | CDP 9333，`Qianwen.exe --remote-debugging-port=9333` | `textarea.ant-input` / **回车** / 同上 | 240 s | 6 000 字符 | **A** | 2026-12-18 实跑 rc=0、10 129 ms、57 字含 canary `C-3a8f`（`clients/_realruns.json`） |
+| `cherry` | CDP 9442，`Cherry Studio.exe --remote-debugging-port=9442` | `textarea.ant-input` / `i.icon-ic_send` / 同上 | 180 s | 6 000 字符 | **A** | 2026-12-18 实跑 rc=0、9 309 ms、5 843 字含 canary `C-3a8f`（`clients/_realruns.json`） |
+| `codex` | Codex CLI `codex exec --json -o`（VS Code 扩展内置 `codex.exe`） | stdin 传入 prompt / 无需注入 UI / 取 `agent_message` | 240 s | — | **A** | 2026-12-18 实跑 rc=0、18 834 ms、6 字含 canary `C-6d4e`（`clients/_realruns.json`） |
 | `codearts` / `qoder` / `codebuddy` | 本地可执行文件 | `dispatch_cn.mjs` 三个旧通道 | 240 s | 7 000 字符 | **B** | 代码在、`--selftest` 14/14 覆盖判读分支；本机未接可真跑的模型凭据 |
+
+> 2026-12-18：旧 `doubao`（dispatch 占位）与 `kimi`（CDP 9501，被客户端打包层封调试口）两条死通道已从注册表移除；豆包走 `doubao-cdp`，Kimi 走 `kimi-webbridge`。`scripts/start-clients.ps1` 已补 `qianwen` / `cherry`。
 
 等级口径：**A** = 本轮真跑落盘 raw + 退出码且 canary 命中；**B** = 通道/端口/进程在但没跑通（含账号额度、网页未登录这类非通道故障）；**C** = 客户端在装但无可用通道。
 每个通道的实测细节在 `evidence/<channel>/report.json`，实跑摘要由 `probe --ask` 写进 `clients/_realruns.json`，`clients/能力矩阵.md` 由 `node clients/probe.mjs --write-matrix` 生成。
@@ -56,6 +56,8 @@ CDP 通道要求客户端启动时带 `--remote-debugging-port=<port>`。两条�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client all
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client qwenwork   # Launcher.exe 9334
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client doubao     # Doubao.exe 9444
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client qianwen   # Qianwen.exe 9333
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-clients.ps1 -Client cherry    # Cherry Studio.exe 9442
 ```
 
 | 客户端 | 启动入口（按本机安装位置推导） | 端口 | 备注 |
